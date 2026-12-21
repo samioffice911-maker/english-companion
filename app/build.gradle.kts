@@ -18,8 +18,10 @@ android {
         versionCode = buildNumber
         versionName = "0.4.$buildNumber"
         ndk {
-            // phones (arm64 / older arm) + x86_64 for the automatic virtual-phone test
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            // Real phones use ARM chips. x86_64 is added only for the automatic virtual-phone test build
+            // (gradle ... -PphoneTest), so the APK you download stays small.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            if (project.hasProperty("phoneTest")) abiFilters += "x86_64"
         }
     }
 
@@ -46,6 +48,10 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    packaging {
+        // compress the voice-detector engine inside the APK (smaller download)
+        jniLibs { useLegacyPackaging = true }
     }
     buildFeatures {
         compose = true

@@ -29,11 +29,16 @@ jobs:
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk EnglishCompanion.apk
 
+      - name: Build a copy for the virtual phone (adds x86_64)
+        run: |
+          gradle assembleRelease -PphoneTest
+          cp app/build/outputs/apk/release/app-release.apk EnglishCompanion-test.apk
+
       - name: Keep APK for the phone test
         uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: EnglishCompanion.apk
+          path: EnglishCompanion-test.apk
 
       - name: Publish to Releases (download on your phone)
         uses: softprops/action-gh-release@v2
@@ -59,7 +64,7 @@ jobs:
           name: apk
 
       - name: Prepare
-        run: cp EnglishCompanion.apk app.apk
+        run: cp EnglishCompanion-test.apk app.apk
 
       - name: Enable KVM (makes the virtual phone fast)
         run: |
