@@ -51,6 +51,7 @@ import java.util.Locale
 fun HomeScreen(
     onStart: (String) -> Unit,
     onPractice: () -> Unit,
+    onPronounce: () -> Unit,
     onSettings: () -> Unit,
     onExit: () -> Unit,
     onOpen: (Screen) -> Unit
@@ -108,6 +109,39 @@ fun HomeScreen(
             }
         }
 
+        // ---------- Update available ----------
+        if (com.mahfuz.englishcompanion.Updater.availableName.isNotBlank()) {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val up = com.mahfuz.englishcompanion.Updater
+            GlassCard(Modifier.fillMaxWidth(), border = C.Green, background = C.GreenBg,
+                onClick = { up.downloadAndInstall(ctx) }) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Ico(R.drawable.ic_update, C.Green, 22.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Update available · ${up.availableName}", color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                when {
+                                    up.downloading -> "Downloading… ${(up.progress * 100).toInt()}%"
+                                    up.message.isNotBlank() -> up.message
+                                    else -> "Tap to download and install"
+                                },
+                                color = C.Muted, fontSize = 12.sp
+                            )
+                        }
+                    }
+                    if (up.downloading) {
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(C.Border)) {
+                            Box(Modifier.fillMaxWidth(up.progress.coerceIn(0.02f, 1f)).height(6.dp)
+                                .clip(RoundedCornerShape(50)).background(C.Green))
+                        }
+                    }
+                }
+            }
+        }
+
         // ---------- Hero: start talking ----------
         HeroCard(
             running = Bus.running,
@@ -150,6 +184,23 @@ fun HomeScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GradientStat("📘", "New words", "${today.newWords}", C.Purple, Modifier.weight(1f))
             GradientStat("🔥", "Streak", "$streak ${if (streak == 1) "day" else "days"}", C.Orange, Modifier.weight(1f))
+        }
+
+        // ---------- Pronunciation ----------
+        GlassCard(Modifier.fillMaxWidth(), border = C.Cyan, background = Color(0xFF0F2438), onClick = onPronounce) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(C.Cyan, C.Blue))),
+                    contentAlignment = Alignment.Center
+                ) { Ico(R.drawable.ic_record_voice, Color.White, 26.dp) }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Pronunciation practice", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Read a sentence aloud · get a score for each word", color = C.Muted, fontSize = 12.sp)
+                }
+                Ico(R.drawable.ic_chevron, C.Muted, 20.dp)
+            }
         }
 
         // ---------- Daily practice ----------
@@ -207,7 +258,7 @@ fun HomeScreen(
 
         // ---------- Modes ----------
         SectionTitle("Choose a mode")
-        val icons = listOf(R.drawable.ic_wave, R.drawable.ic_check, R.drawable.ic_headphones)
+        val icons = listOf(R.drawable.ic_headphones, R.drawable.ic_wave, R.drawable.ic_mic)
         val colors = listOf(C.Blue, C.Purple, C.Green)
         Modes.ALL.forEachIndexed { i, m ->
             ModeCard(icons[i], colors[i], Modes.TITLES[i], Modes.SUBTITLES[i], prefs.mode == m) { onStart(m) }

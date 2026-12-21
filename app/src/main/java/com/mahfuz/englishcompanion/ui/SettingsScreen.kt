@@ -69,6 +69,8 @@ fun SettingsScreen(onBack: () -> Unit) {
     var earbudMic by remember { mutableStateOf(prefs.useEarbudMic) }
     var bargeIn by remember { mutableStateOf(prefs.bargeIn) }
     var soundCues by remember { mutableStateOf(prefs.soundCues) }
+    val hmmOptions = listOf(10, 15, 25)
+    var hmm by remember { mutableIntStateOf(hmmOptions.indexOf(prefs.hmmSeconds).let { if (it < 0) 1 else it }) }
     var vibration by remember { mutableStateOf(prefs.vibration) }
     var debugLog by remember { mutableStateOf(prefs.debugLog) }
     var logText by remember { mutableStateOf(prefs.logTranscripts) }
@@ -90,6 +92,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         prefs.useEarbudMic = earbudMic
         prefs.bargeIn = bargeIn
         prefs.soundCues = soundCues
+        prefs.hmmSeconds = hmmOptions[hmm]
         prefs.vibration = vibration
         prefs.debugLog = debugLog
         prefs.logTranscripts = logText
@@ -131,6 +134,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Engine.speaker.setRate(speed)
                 Engine.speaker.speak("Hi! This is how I sound. Let's practise English together.")
             }) { Text("▶  Test voice", color = C.Cyan) }
+        }
+
+        SettingCard("🗣  Audio Conversation: when to say \"hmm\"", "After you've talked this long, the AI says a short \"hmm / uh-huh\" so you know it's listening.") {
+            Segmented(listOf("10 sec", "15 sec", "25 sec"), hmm, { hmm = it; prefs.hmmSeconds = hmmOptions[it] }, Modifier.fillMaxWidth())
         }
 
         SettingCard("🎙  Microphone sensitivity", "Low for noisy places, High if it misses your voice.") {
@@ -246,6 +253,23 @@ fun SettingsScreen(onBack: () -> Unit) {
 
         TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Delete all my data", color = C.Red)
+        }
+
+        val up = com.mahfuz.englishcompanion.Updater
+        SettingCard("⬇  App updates", if (up.availableName.isNotBlank()) "New version ${up.availableName} is ready." else "The app checks GitHub for a newer version when it opens.") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { up.check(ctx, force = true) },
+                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = C.CardHi)
+                ) { Text("Check now", color = C.Text) }
+                if (up.availableName.isNotBlank()) Button(
+                    onClick = { up.downloadAndInstall(ctx) },
+                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = C.Green)
+                ) { Text(if (up.downloading) "${(up.progress * 100).toInt()}%" else "Update", color = Color.White) }
+            }
+            if (up.message.isNotBlank()) Text(up.message, color = C.Muted, fontSize = 12.sp)
         }
 
         val version = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (e: Exception) { "" }

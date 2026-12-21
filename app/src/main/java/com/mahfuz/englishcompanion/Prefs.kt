@@ -53,7 +53,7 @@ class Prefs(context: Context) {
         set(v) = p.edit().putInt("daily_goal", v.coerceIn(5, 120)).apply()
 
     var mode: String
-        get() = p.getString("mode", Modes.COMPANION)?.takeIf { it in Modes.ALL } ?: Modes.COMPANION
+        get() = p.getString("mode", Modes.AUDIO)?.takeIf { it in Modes.ALL } ?: Modes.AUDIO
         set(v) = p.edit().putString("mode", v).apply()
 
     var professional: Boolean
@@ -83,6 +83,44 @@ class Prefs(context: Context) {
     var bargeIn: Boolean
         get() = p.getBoolean("barge_in", true)
         set(v) = p.edit().putBoolean("barge_in", v).apply()
+
+    /** Audio Conversation: seconds of your talking before the AI says "hmm" (10 / 15 / 25). */
+    var hmmSeconds: Int
+        get() = p.getInt("hmm_seconds", 15)
+        set(v) = p.edit().putInt("hmm_seconds", v).apply()
+
+    // ---------- Pronunciation ----------
+    /** 1 = easy, 2 = medium, 3 = hard (changes automatically) */
+    var pronLevel: Int
+        get() = p.getInt("pron_level", 1)
+        set(v) = p.edit().putInt("pron_level", v.coerceIn(1, 3)).apply()
+
+    /** Records a score and moves the level up/down. Returns the level change: +1, -1 or 0. */
+    fun addPronScore(score: Int): Int {
+        val list = arr("pron_scores")
+        list.put(JSONObject().put("s", score).put("t", System.currentTimeMillis()).put("l", pronLevel))
+        p.edit().putString("pron_scores", lastN(list, 200).toString()).apply()
+        var high = p.getInt("pron_high", 0)
+        var low = p.getInt("pron_low", 0)
+        if (score >= 85) { high++; low = 0 } else if (score < 50) { low++; high = 0 } else { high = 0; low = 0 }
+        var change = 0
+        if (high >= 3 && pronLevel < 3) { pronLevel = pronLevel + 1; high = 0; change = 1 }
+        if (low >= 2 && pronLevel > 1) { pronLevel = pronLevel - 1; low = 0; change = -1 }
+        p.edit().putInt("pron_high", high).putInt("pron_low", low).apply()
+        return change
+    }
+
+    /** Average pronunciation score and attempts over the last [days] days (0 = all time). */
+    fun pronStats(days: Int): Pair<Int, Int> {
+        val list = arr("pron_scores")
+        val since = if (days <= 0) 0L else System.currentTimeMillis() - days * 24L * 3600_000L
+        var sum = 0; var n = 0
+        for (i in 0 until list.length()) {
+            val o = list.getJSONObject(i)
+            if (o.optLong("t") >= since) { sum += o.optInt("s"); n++ }
+        }
+        return (if (n == 0) 0 else sum / n) to n
+    }
 
     var soundCues: Boolean
         get() = p.getBoolean("sound_cues", true)
@@ -283,16 +321,16 @@ class Prefs(context: Context) {
 }
 
 object Modes {
+    const val AUDIO = "audio_conversation"
     const val COMPANION = "companion"
-    const val TEACHER = "teacher"
     const val CONVERSATION = "conversation"
 
-    val ALL = listOf(COMPANION, TEACHER, CONVERSATION)
-    val TITLES = listOf("Companion Mode", "Teacher Mode", "Conversation Mode")
+    val ALL = listOf(AUDIO, COMPANION, CONVERSATION)
+    val TITLES = listOf("Audio Conversation", "Companion Mode", "Conversation Mode")
     val SUBTITLES = listOf(
-        "Minimal interruption",
-        "More corrections & explanations",
-        "Actively chats with you"
+        "Talk freely · it listens, says \"hmm\", corrects only when needed",
+        "Quiet helper · minimal interruption",
+        "Friendly chat · asks you questions"
     )
 
     fun title(mode: String) = TITLES[ALL.indexOf(mode).coerceAtLeast(0)]

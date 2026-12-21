@@ -34,8 +34,9 @@ import com.mahfuz.englishcompanion.ui.ProgressScreen
 import com.mahfuz.englishcompanion.ui.SettingsScreen
 import com.mahfuz.englishcompanion.ui.TalkScreen
 import com.mahfuz.englishcompanion.ui.WordsScreen
+import com.mahfuz.englishcompanion.ui.PronounceScreen
 
-enum class Screen { HOME, TALK, PROGRESS, WORDS, SETTINGS }
+enum class Screen { HOME, TALK, PRONOUNCE, PROGRESS, WORDS, SETTINGS }
 
 class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf(Screen.HOME)
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Engine.init(this)
         Bus.clearExit()
+        Updater.check(this)
         if (Engine.prefs.apiKey.isBlank()) screen = Screen.SETTINGS
         handleTestIntent(intent)
 
@@ -72,6 +74,7 @@ class MainActivity : ComponentActivity() {
                         when (screen) {
                             Screen.HOME -> HomeScreen(
                                 onStart = { mode -> Engine.prefs.mode = mode; screen = Screen.TALK; startCompanion() },
+                                onPronounce = { screen = Screen.PRONOUNCE },
                                 onPractice = {
                                     if (Engine.prefs.apiKey.isBlank()) startCompanion()
                                     else { screen = Screen.TALK; startCompanion(); Engine.startPractice() }
@@ -86,6 +89,7 @@ class MainActivity : ComponentActivity() {
                             )
                             Screen.PROGRESS -> ProgressScreen()
                             Screen.WORDS -> WordsScreen()
+                            Screen.PRONOUNCE -> PronounceScreen()
                             Screen.SETTINGS -> SettingsScreen(onBack = { screen = Screen.HOME })
                         }
                     }
@@ -107,6 +111,7 @@ class MainActivity : ComponentActivity() {
             listOf(
                 Triple(Screen.HOME, R.drawable.ic_home, "Home"),
                 Triple(Screen.TALK, R.drawable.ic_mic, "Talk"),
+                Triple(Screen.PRONOUNCE, R.drawable.ic_record_voice, "Speak"),
                 Triple(Screen.PROGRESS, R.drawable.ic_chart, "Progress"),
                 Triple(Screen.WORDS, R.drawable.ic_book, "Words"),
             ).forEach { (s, icon, label) ->
@@ -135,6 +140,7 @@ class MainActivity : ComponentActivity() {
     private fun handleTestIntent(i: Intent?) {
         i ?: return
         if (i.getBooleanExtra("demo", false)) TestData.load()
+        if (i.getBooleanExtra("demo_pron", false)) Pronunciation.showDemo()
         i.getStringExtra("screen")?.let { name ->
             Screen.values().firstOrNull { it.name == name }?.let { screen = it }
         }

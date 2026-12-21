@@ -30,6 +30,8 @@ open --es screen TALK;      shot 04-talk
 open --es screen PROGRESS;  shot 05-progress
 adb shell input swipe 540 1800 540 600 400; shot 06-progress-scrolled 2
 open --es screen WORDS;     shot 07-words
+open --es screen PRONOUNCE --ez demo_pron true; shot 07b-pronounce 4
+adb shell input swipe 540 1800 540 600 400; shot 07c-pronounce-scrolled 2
 open --es screen SETTINGS;  shot 08-settings
 adb shell input swipe 540 1800 540 400 400; shot 09-settings-2 2
 adb shell input swipe 540 1800 540 400 400; shot 10-settings-3 2
@@ -59,6 +61,10 @@ adb shell dumpsys notification --noredact > $OUT/notif-after-exit.txt
 if grep -q "pkg=$PKG" $OUT/notif-after-exit.txt; then echo "BUG: notification still there after Exit"; echo "notification after exit" >> $OUT/FAILED; else echo "OK: Exit removed the notification"; fi
 if adb shell pidof $PKG > /dev/null; then echo "BUG: app process still running after Exit"; echo "process after exit" >> $OUT/FAILED; else echo "OK: app fully closed after Exit"; fi
 adb shell dumpsys media_session | grep -i englishcompanion > $OUT/media-after-exit.txt || true
+
+# Silero voice detector must load on the phone
+if adb logcat -d | grep -q "SILERO_VAD_LOADED"; then echo "OK: Silero voice detector loaded"
+else echo "BUG: Silero voice detector did not load"; adb logcat -d | grep -i "SILERO_VAD" ; echo "silero not loaded" >> $OUT/FAILED; fi
 
 # Rotate test (layout robustness)
 open --es screen HOME

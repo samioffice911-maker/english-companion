@@ -21,6 +21,32 @@ object Engine {
     private val worker = Executors.newSingleThreadExecutor()
     private val history = ArrayList<String>()   // short text log sent to the AI for context
     @Volatile var paused = false          // paused by voice ("pause") — still listens for "continue"
+
+    // ---- Audio Conversation state ----
+    /** English sentence the user was asked to repeat ("Now you say it"), or "" */
+    @Volatile private var expectRepeat = ""
+    /** seconds the user has talked since the AI last said anything (for the "hmm") */
+    @Volatile private var talkSeconds = 0f
+    @Volatile private var lastSorryAt = 0L
+    private val hmms = listOf("Hmm.", "Uh-huh.", "Mm-hmm.", "I see.", "Okay.", "Right.", "Hmm, yeah.")
+    private var lastHmm = ""
+
+    /**
+     * Called the moment a sentence ends (before the AI is asked).
+     * Audio Conversation: after you've talked for a while, say an instant "hmm" from the phone (no internet needed).
+     * Returns true if a "hmm" was played.
+     */
+    fun onUserSpoke(voicedSeconds: Float): Boolean {
+        if (prefs.mode != Modes.AUDIO || paused || micPaused) return false
+        talkSeconds += voicedSeconds
+        if (talkSeconds < prefs.hmmSeconds || speaker.isSpeaking) return false
+        talkSeconds = 0f
+        val h = hmms.filter { it != lastHmm }.random()
+        lastHmm = h
+        DebugLog.event("hmm", "said" to h)
+        speaker.speak(h)
+        return true
+    }
     @Volatile private var practiceEndsAt = 0L
 
     /** Paused by button / earbud / lock screen: microphone ignored completely. */
@@ -82,6 +108,7 @@ object Engine {
     /** Exit: stop speaking, drop waiting sentences, and close the app screen. */
     fun exitApp() {
         synchronized(pending) { pending.clear() }
+        expectRepeat = ""; talkSeconds = 0f
         practiceEndsAt = 0L
         try { speaker.stop() } catch (_: Exception) { }
         Cues.release()
@@ -167,7 +194,8 @@ object Engine {
             var failed = true
             if (typed) Bus.status("Thinking…")
             try {
-                val prompt = Prompt.build(prefs.mode, prefs.professional, prefs.memorySummary(), historyText(), paused, practiceRule())
+                val prompt = Prompt.build(prefs.mode, prefs.professional, prefs.memorySummary(), historyText(), paused, practiceRule(),
+                    if (prefs.mode == Modes.AUDIO) expectRepeat else "")
                 val r = call(key, prefs.model, prompt) ?: run { failed = false; return@execute }
                 val took = (System.currentTimeMillis() - t0) / 1000f
                 val tm = client.timing
@@ -226,7 +254,19 @@ object Engine {
         }
         if (r.language == "noise") return
         if (r.language == "unclear" || (r.transcript.isBlank() && !typed)) {
-            if (seconds >= 1.2f) Bus.post(Kind.INFO, "🤔 Couldn't hear that clearly — try again a bit closer to the mic.")
+            if (seconds >= 1.2f) {
+                val now = System.currentTimeMillis()
+                // Audio Conversation: ask to repeat out loud, but at most once every 30 s (so noise can't loop it)
+                if (prefs.mode == Modes.AUDIO && now - lastSorryAt > 30_000 && !paused) {
+                    lastSorryAt = now
+                    val msg = "Sorry, I didn't catch that. Say it again?"
+                    Bus.post(Kind.AI, msg)
+                    speaker.speak(msg)
+                    talkSeconds = 0f
+                } else {
+                    Bus.post(Kind.INFO, "🤔 Couldn't hear that clearly — try again a bit closer to the mic.")
+                }
+            }
             return
         }
 
@@ -260,9 +300,13 @@ object Engine {
             "repeat" -> speaker.repeatLast()
         }
 
+        // Audio Conversation: remember a sentence we asked him to repeat (cleared once he tries it)
+        if (prefs.mode == Modes.AUDIO) expectRepeat = r.expectRepeat.trim()
+
         if (r.speak && r.reply.isNotBlank()) {
             Bus.post(Kind.AI, r.reply)
             speaker.speak(r.reply)
+            talkSeconds = 0f
         }
 
         if (r.command == "stop") onStopRequested?.invoke()

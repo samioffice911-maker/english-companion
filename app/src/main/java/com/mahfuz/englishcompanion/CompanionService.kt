@@ -30,6 +30,7 @@ class CompanionService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var session: MediaSession? = null
     private var route: AudioRoute? = null
+    private var vad: SileroVad? = null
     private val main = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -90,7 +91,9 @@ class CompanionService : Service() {
     private fun bargeInAllowed() = Engine.prefs.bargeIn && route?.headphonesOut() == true
 
     private fun startMic() {
+        if (vad == null) vad = SileroVad.create(this)
         listener = AudioListener(
+            vad = vad,
             sensitivity = { Engine.prefs.sensitivity },
             pauseMs = { Engine.prefs.pauseMs },
             shouldIgnore = {
@@ -104,7 +107,11 @@ class CompanionService : Service() {
                 if (Engine.speaker.isSpeaking && bargeInAllowed()) Engine.speaker.interrupt()
                 Cues.play(Cues.Cue.HEARD)
             },
-            onUtterance = { pcm, secs -> Cues.play(Cues.Cue.SENT); Engine.submitAudio(pcm, secs) }
+            onUtterance = { pcm, secs, voiced ->
+                // Audio Conversation: an instant "hmm" replaces the "sent" beep when it plays
+                if (!Engine.onUserSpoke(voiced)) Cues.play(Cues.Cue.SENT)
+                Engine.submitAudio(pcm, secs)
+            }
         ).also { it.start() }
     }
 
@@ -294,6 +301,7 @@ class CompanionService : Service() {
     override fun onDestroy() {
         listener?.stop()
         listener = null
+        vad?.close(); vad = null
         cleanup()
         if (Bus.isRunning) Bus.running(false)
         super.onDestroy()

@@ -96,7 +96,12 @@ fun ProgressScreen() {
             StatTile(R.drawable.ic_check, C.Red, "Corrections", "${s.corrections}", Modifier.weight(1f))
             StatTile(R.drawable.ic_book, C.Purple, "New Words", "${s.newWords}", Modifier.weight(1f))
         }
-        EmojiTile("🔥", "Streak", "${prefs.streak()} days", Modifier.fillMaxWidth())
+        val streakDays = prefs.streak()
+        val pron = prefs.pronStats(days)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            EmojiTile("🔥", "Streak", "$streakDays ${if (streakDays == 1) "day" else "days"}", Modifier.weight(1f))
+            EmojiTile("🗣", "Pronunciation", if (pron.second == 0) "—" else "${pron.first}/100", Modifier.weight(1f))
+        }
 
         SectionTitle("Repeated mistakes")
         GlassCard(Modifier.fillMaxWidth()) {

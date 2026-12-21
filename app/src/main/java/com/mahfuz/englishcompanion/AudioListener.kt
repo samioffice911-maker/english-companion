@@ -22,9 +22,11 @@ object MicControl {
  * and hands each finished sentence (as WAV audio) to [onUtterance].
  * Audio is kept only in memory and thrown away after it is sent.
  *
- * Voice detection adapts to background noise (fans, traffic) so it doesn't get stuck "listening".
+ * Voice detection: the Silero neural network decides "is this a human voice?" (so fans, traffic and
+ * hum are ignored); loudness is only used as a backup if the model can't load.
  */
 class AudioListener(
+    private val vad: SileroVad?,
     private val sensitivity: () -> Int,
     private val pauseMs: () -> Int,
     private val shouldIgnore: () -> Boolean,
@@ -34,13 +36,14 @@ class AudioListener(
     private val aiSpeaking: () -> Boolean,
     /** called the moment the user starts talking (used to stop the AI mid-sentence) */
     private val onSpeechStart: () -> Unit,
-    private val onUtterance: (pcm: ByteArray, seconds: Float) -> Unit
+    /** pcm, clip length (s), seconds of actual voice in it */
+    private val onUtterance: (pcm: ByteArray, seconds: Float, voiced: Float) -> Unit
 ) {
     private val sampleRate = 16000
-    private val frameSamples = 320            // 20 ms
-    private val frameMs = 20
+    private val frameSamples = SileroVad.FRAME   // 512 samples = 32 ms
+    private val frameMs = 32
     private val maxMs = 12_000                // long clips are slow -> send every 12 s at most
-    private val preRollFrames = 15            // keep 300 ms before speech starts
+    private val preRollFrames = 10            // keep ~320 ms before speech starts
 
     @Volatile private var running = false
     private var thread: Thread? = null
@@ -91,8 +94,9 @@ class AudioListener(
                 ns = android.media.audiofx.NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
             }
         } catch (_: Exception) { }
+        vad?.reset()
         DebugLog.event("mic_open", "source" to (if (useCall) "earbud(call)" else "phone"),
-            "noise_filter" to (ns != null))
+            "noise_filter" to (ns != null), "voice_detector" to (if (vad != null) "silero" else "loudness"))
 
         val frame = ShortArray(frameSamples)
         val preRoll = ArrayDeque<ShortArray>()
@@ -108,16 +112,22 @@ class AudioListener(
         var frameCount = 0
         var peak = 0.0
         var startedWhileAi = false
+        var lastProb = 0f
 
         recorder.startRecording()
         try {
             while (running) {
-                val n = recorder.read(frame, 0, frameSamples)
-                if (n <= 0) continue
+                var n = 0
+                while (n < frameSamples && running) {
+                    val r = recorder.read(frame, n, frameSamples - n)
+                    if (r <= 0) break
+                    n += r
+                }
+                if (n < frameSamples) continue
                 frameCount++
 
                 val rms = rms(frame, n)
-                if (frameCount % 4 == 0) Bus.level(min(1f, (rms / 2500.0).toFloat()))
+                if (frameCount % 3 == 0) Bus.level(min(1f, (rms / 2500.0).toFloat()))
 
                 // While the companion itself is talking, don't listen (avoids hearing itself)
                 if (shouldIgnore()) {
@@ -128,6 +138,12 @@ class AudioListener(
                 }
 
                 val minLevel = when (sensitivity()) { 0 -> 900.0; 2 -> 250.0; else -> 450.0 }
+                // Neural voice check (Silero). Sensitivity = how sure it must be that it's a voice.
+                val prob = try { vad?.probability(frame) } catch (e: Exception) { null }
+                if (prob != null) lastProb = prob
+                val voiceThreshold = when (sensitivity()) { 0 -> 0.75f; 2 -> 0.4f; else -> 0.55f }
+                // a very quiet sound is never a voice talking to us
+                val audible = rms > (if (prob != null) minLevel * 0.3 else 0.0)
 
                 if (!inSpeech) {
                     // Learn the background noise: drop quickly, rise slowly
@@ -139,14 +155,16 @@ class AudioListener(
                     if (preRoll.size > preRollFrames) preRoll.removeFirst()
 
                     val startThreshold = max(minLevel, noiseFloor * 3.0)
-                    recentLoud = if (rms > startThreshold) min(recentLoud + 1, 5) else max(recentLoud - 1, 0)
+                    val voice = if (prob != null) (prob >= voiceThreshold && audible) else rms > startThreshold
+                    recentLoud = if (voice) min(recentLoud + 1, 5) else max(recentLoud - 1, 0)
 
                     // every ~15 s write the background noise level to the log
-                    if (frameCount % 750 == 0) DebugLog.event("mic_stats", "noise_floor" to noiseFloor.toInt(), "min_level" to minLevel.toInt())
+                    if (frameCount % 470 == 0) DebugLog.event("mic_stats", "noise_floor" to noiseFloor.toInt(),
+                        "min_level" to minLevel.toInt(), "voice_prob" to lastProb)
 
                     val tapped = MicControl.forceStart
                     // While the AI talks, need a bit more evidence that it's really the user
-                    val needed = if (aiSpeaking()) 4 else 3
+                    val needed = if (aiSpeaking()) 3 else 2
                     if (recentLoud >= needed || tapped) {
                         MicControl.forceStart = false
                         MicControl.forceEnd = false
@@ -156,12 +174,12 @@ class AudioListener(
                         preRoll.forEach { writeShorts(speech, it, it.size) }
                         preRoll.clear()
                         silentMs = 0
-                        voicedMs = if (tapped) 0 else 60
+                        voicedMs = if (tapped) 0 else 64
                         totalMs = 0
                         speechLevel = max(rms, minLevel)
                         peak = rms
                         startedWhileAi = aiSpeaking()
-                        DebugLog.event("speech_start", "tapped" to tapped, "rms" to rms.toInt(),
+                        DebugLog.event("speech_start", "tapped" to tapped, "rms" to rms.toInt(), "voice_prob" to prob,
                             "noise_floor" to noiseFloor.toInt(), "threshold" to startThreshold.toInt(),
                             "ai_speaking" to startedWhileAi)
                         onSpeechStart()
@@ -175,7 +193,9 @@ class AudioListener(
 
                     // End threshold follows both the noise and how loud the user is speaking
                     val endThreshold = maxOf(minLevel * 0.5, noiseFloor * 2.0, speechLevel * 0.15)
-                    if (rms > endThreshold) {
+                    // with Silero: still a voice if probability stays above a lower bar (hysteresis)
+                    val stillVoice = if (prob != null) (prob >= voiceThreshold - 0.2f && audible) else rms > endThreshold
+                    if (stillVoice) {
                         silentMs = 0
                         voicedMs += frameMs
                         speechLevel = speechLevel * 0.95 + rms * 0.05
@@ -198,7 +218,7 @@ class AudioListener(
                             "noise_floor" to noiseFloor.toInt(), "kept" to keep, "started_while_ai" to startedWhileAi)
                         if (keep) {
                             val pcm = trimTrailingSilence(speech.toByteArray(), if (tapEnd) 0 else silentMs)
-                            onUtterance(pcm, pcm.size / (sampleRate * 2f))
+                            onUtterance(pcm, pcm.size / (sampleRate * 2f), voicedMs / 1000f)
                         } else {
                             Bus.status("Listening…")
                         }

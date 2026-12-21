@@ -18,7 +18,8 @@ data class AiResult(
     val mistakeNote: String,
     val newWord: String,
     val command: String,       // none | pause | continue | slower | faster | repeat | stop
-    val reason: String = ""    // why the AI chose to speak / stay silent (for the debug log)
+    val reason: String = "",   // why the AI chose to speak / stay silent (for the debug log)
+    val expectRepeat: String = ""  // Audio Conversation: sentence the user was asked to repeat
 )
 
 class ApiException(val code: Int, message: String) : IOException(message)
@@ -71,7 +72,11 @@ class GeminiClient {
      * Try once more only if Google's server hiccups (5xx) or the connection couldn't be made.
      * A slow network is NOT retried: repeating a slow upload would only make replies later.
      */
-    private fun call(apiKey: String, model: String, systemPrompt: String, parts: JSONArray): AiResult {
+    private fun call(apiKey: String, model: String, systemPrompt: String, parts: JSONArray): AiResult =
+        toResult(callJson(apiKey, model, systemPrompt, parts))
+
+    /** Sends a request and returns the JSON object the AI answered with (used by Pronunciation mode too). */
+    fun callJson(apiKey: String, model: String, systemPrompt: String, parts: JSONArray): JSONObject {
         val t = timing
         t.requestBytes = 0; t.uploadMs = 0; t.waitMs = 0; t.downloadMs = 0; t.attempts = 0; t.httpCode = 0
         val t0 = System.currentTimeMillis()
@@ -88,7 +93,7 @@ class GeminiClient {
         }
     }
 
-    private fun callOnce(apiKey: String, model: String, systemPrompt: String, parts: JSONArray): AiResult {
+    private fun callOnce(apiKey: String, model: String, systemPrompt: String, parts: JSONArray): JSONObject {
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts",
                 JSONArray().put(JSONObject().put("text", systemPrompt))))
@@ -135,7 +140,7 @@ class GeminiClient {
         }
     }
 
-    private fun parse(responseText: String): AiResult {
+    private fun parse(responseText: String): JSONObject {
         val root = JSONObject(responseText)
         val candidates = root.optJSONArray("candidates")
             ?: throw IOException("AI gave no answer (it may have been blocked).")
@@ -156,7 +161,10 @@ class GeminiClient {
         val start = raw.indexOf('{')
         val end = raw.lastIndexOf('}')
         if (start < 0 || end <= start) throw IOException("Could not read AI answer: ${raw.take(120)}")
-        val j = JSONObject(raw.substring(start, end + 1))
+        return JSONObject(raw.substring(start, end + 1))
+    }
+
+    private fun toResult(j: JSONObject): AiResult {
         return AiResult(
             transcript = j.optString("transcript", ""),
             language = j.optString("language", "english").lowercase(),
@@ -167,7 +175,8 @@ class GeminiClient {
             mistakeNote = j.optString("mistake_note", ""),
             newWord = j.optString("new_word", ""),
             command = j.optString("command", "none").lowercase(),
-            reason = j.optString("reason", "")
+            reason = j.optString("reason", ""),
+            expectRepeat = j.optString("expect_repeat", "")
         )
     }
 }
